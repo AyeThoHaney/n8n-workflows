@@ -1,0 +1,321 @@
+{
+  "name": "Travel Itinerary Builder",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Travel Itinerary Builder\n**Trigger:** POST /webhook/travel-itinerary-builder with `{ \"destination\": \"Tokyo, Japan\", \"duration_days\": 7, \"travel_style\": \"budget|comfort|luxury\", \"interests\": [\"food\", \"temples\", \"nightlife\"], \"group_size\": 2, \"mobility_notes\": \"no major restrictions\", \"departure_city\": \"New York\" }`\n\n**What it does:**\n1. Searches Pinecone for curated local knowledge: hidden gems, timing tips, common tourist mistakes\n2. AI builds a day-by-day itinerary with realistic timing, travel logistics, and budget estimates\n3. Flags seasonal considerations, booking-required attractions, and local etiquette\n4. Logs to Google Sheets trip planner\n\n**Setup:** Anthropic, OpenAI Embeddings, Pinecone, Google Sheets credentials.",
+        "height": 540,
+        "width": 1160
+      },
+      "id": "f36722d0-9779-40a3-9144-7c550961f655",
+      "name": "Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "travel-itinerary-builder"
+      },
+      "id": "05d453f1-f559-4c8d-afcc-c969685fe2d3",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 500,
+        "chunkOverlap": 50
+      },
+      "id": "c76966d3-0c75-4ae0-80cd-24b8194d9b5d",
+      "name": "Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "6ee5fcd2-1244-4c0f-b5e3-5cd03e80b2fc",
+      "name": "Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        100,
+        220
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAIAPI",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "indexName": "travel-knowledge"
+      },
+      "id": "2155d7f2-25ba-4d0e-a58c-1c3a213cde2b",
+      "name": "VectorInsert",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        220
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "indexName": "travel-knowledge"
+      },
+      "id": "cd3c0b0f-1670-4602-b859-a62e0f16dc33",
+      "name": "VectorQuery",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        -60
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "KnowledgeBase",
+        "description": "Search the Travel Itinerary Builder knowledge base for relevant historical context and patterns"
+      },
+      "id": "15ec316a-cc8f-426d-afe4-fae517decc16",
+      "name": "VectorTool",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        500,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.session_id ?? $workflow.id }}"
+      },
+      "id": "0b40d48c-30ec-4ce5-9051-5c67150ab78e",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        500,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "685a6555-90e0-4843-a99f-96369f4c7a4a",
+      "name": "LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [
+        500,
+        220
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "ANTHROPICAPI",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify($json) }}",
+        "systemMessage": "You are a world-class travel planner with deep local knowledge of hundreds of destinations. You combine insider knowledge with practical logistics to build itineraries that feel like they were designed by a local friend, not a tour operator.\n\nSearch the knowledge base for destination-specific tips, hidden gems, timing advice, and common mistakes to avoid.\n\nBUILD a day-by-day itinerary that:\n- Groups activities geographically to minimize transit time\n- Respects realistic opening hours and travel times between locations\n- Balances iconic must-sees with authentic local experiences\n- Includes specific restaurant recommendations (not generic \"try local food\")\n- Notes what requires advance booking vs. walk-in\n- Flags weather/seasonal considerations for the travel period\n- Includes a realistic daily budget breakdown\n- Warns about local etiquette and cultural notes\n\nOUTPUT structured JSON:\n{\n  \"destination\": \"Tokyo, Japan\",\n  \"duration_days\": 7,\n  \"best_time_to_visit_note\": \"Cherry blossom season (late March-April) — book accommodation 6+ months ahead\",\n  \"total_budget_estimate_usd\": {\"budget\": 1200, \"comfort\": 2400, \"luxury\": 5000},\n  \"days\": [\n    {\n      \"day\": 1,\n      \"theme\": \"Arrival & Shinjuku\",\n      \"morning\": {\"activity\": \"Tsukiji Outer Market breakfast\", \"time\": \"7:00-9:00 AM\", \"tip\": \"Get there before 9AM — vendors sell out. Try the tamagoyaki egg sandwich at stall #8.\"},\n      \"afternoon\": {\"activity\": \"Meiji Shrine + Harajuku\", \"time\": \"10:00 AM-2:00 PM\", \"tip\": \"Wednesday mornings have the fewest tourists. Free entry.\"},\n      \"evening\": {\"activity\": \"Shinjuku Kabukicho + Robot Restaurant\", \"time\": \"7:00 PM onwards\", \"tip\": \"Book Robot Restaurant online for 20% discount.\"},\n      \"transit_notes\": \"Buy Suica card at airport — works on all trains, buses, and convenience stores\",\n      \"daily_budget_estimate\": {\"budget_usd\": 80, \"comfort_usd\": 150}\n    }\n  ],\n  \"logistics\": {\n    \"best_transport_card\": \"Suica IC Card\",\n    \"airport_to_city\": \"Narita Express (NEX) — 90 min, $30. Book return at airport.\",\n    \"sim_or_wifi\": \"Pocket WiFi rental recommended over local SIM for groups\"\n  },\n  \"cultural_notes\": [\"Remove shoes when entering temples and traditional restaurants\", \"Cash is still king — carry yen\", \"Tipping is considered rude\"],\n  \"booking_required\": [\"teamLab Borderless (sell out weeks ahead)\", \"Narisawa restaurant (1 month ahead)\", \"Studio Ghibli Museum (online lottery system)\"]\n}",
+        "hasOutputParser": false
+      },
+      "id": "5ba03040-06ba-46d7-956b-63698f669c1d",
+      "name": "Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Itineraries",
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "id": "18b1d6c3-871d-4b26-9f14-70f2af47389d",
+      "name": "LogToSheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        -80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#alerts",
+        "text": "=Travel Itinerary Builder Error: {{$json.error?.message ?? 'Unknown error'}}"
+      },
+      "id": "a0c2d070-e14d-4f0f-ac1a-59d23c345e6d",
+      "name": "SlackAlert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        80
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "VectorInsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorQuery": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "VectorTool",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorTool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_embedding",
+            "index": 0
+          },
+          {
+            "node": "VectorQuery",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent": {
+      "main": [
+        [
+          {
+            "node": "LogToSheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SlackAlert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

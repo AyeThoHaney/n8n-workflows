@@ -1,0 +1,321 @@
+{
+  "name": "Crop Disease & Pest Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Crop Disease & Pest Alert\n**Trigger:** POST /webhook/crop-disease-alert with `{ \"farm_id\": \"FARM-42\", \"crop_type\": \"corn\", \"field_section\": \"North-3\", \"observed_symptoms\": \"yellowing lower leaves, white powdery coating on stems\", \"affected_area_percent\": 12, \"weather_last_7_days\": { \"avg_humidity\": 78, \"avg_temp_c\": 24, \"rainfall_mm\": 0 }, \"growth_stage\": \"V6\" }`\n\n**What it does:**\n1. Searches Pinecone for disease/pest pattern database matching symptoms + weather conditions\n2. AI diagnoses probable disease/pest, severity, and spread risk\n3. Recommends specific treatment: organic and conventional options with timing\n4. Logs to Google Sheets crop health log + Slack alert if spread risk is HIGH\n\n**Setup:** Anthropic, OpenAI Embeddings, Pinecone, Google Sheets, Slack credentials.",
+        "height": 540,
+        "width": 1160
+      },
+      "id": "cd1e1037-874c-4d5e-b029-acb3b6119021",
+      "name": "Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "crop-disease-alert"
+      },
+      "id": "1ed0a140-7153-42f4-92ae-e8cdb08d1158",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 500,
+        "chunkOverlap": 50
+      },
+      "id": "0826b533-dd28-494c-b40b-219a100b60f4",
+      "name": "Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "e536653b-a753-4545-8425-c3c1fd57b65e",
+      "name": "Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        100,
+        220
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAIAPI",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "indexName": "crop-disease-db"
+      },
+      "id": "f41bdecd-9cde-4263-bc4a-7ff5e942ca2c",
+      "name": "VectorInsert",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        220
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "indexName": "crop-disease-db"
+      },
+      "id": "e7f6d88c-4c2d-402c-8ab0-c77e2082601d",
+      "name": "VectorQuery",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        -60
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "KnowledgeBase",
+        "description": "Search the Crop Disease & Pest Alert knowledge base for relevant historical context and patterns"
+      },
+      "id": "dfd3fe6b-d1c9-4626-958d-898e2cf76b67",
+      "name": "VectorTool",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        500,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.session_id ?? $workflow.id }}"
+      },
+      "id": "56450477-3075-44d5-800c-ce2bded5a8fa",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        500,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "1f008c35-dec7-41cb-b4a9-9b3bc3bca554",
+      "name": "LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [
+        500,
+        220
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "ANTHROPICAPI",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify($json) }}",
+        "systemMessage": "You are an expert agronomist and plant pathologist with 20+ years of field experience diagnosing crop diseases and pest infestations across major commercial crops.\n\nYou receive field observations including visual symptoms, weather data, and crop growth stage. Your knowledge base contains disease and pest pattern databases including symptom signatures, environmental triggers, and treatment protocols.\n\nDIAGNOSTIC PROCESS:\n1. Search knowledge base for diseases/pests matching the symptom combination + weather conditions\n2. Consider growth stage — some diseases only manifest at specific developmental stages\n3. Assess spread risk based on current humidity, temperature, and wind patterns\n4. Factor in region-specific prevalent pathogens if provided\n\nSYMPTOM PATTERN RECOGNITION:\n- Yellowing patterns: interveinal (nutrient), uniform (viral/environmental), spotty (fungal/bacterial)\n- Powdery coatings: powdery mildew (white), downy mildew (gray-purple, underside)\n- Lesion characteristics: water-soaked edges (bacterial), dry/necrotic (fungal), ring patterns (viral)\n- Pest damage: clean cuts (caterpillars), ragged tears (beetles), silvering (thrips/mites)\n\nOUTPUT structured JSON:\n{\n  \"farm_id\": \"FARM-42\",\n  \"diagnosis\": {\n    \"primary\": \"Powdery Mildew (Blumeria graminis)\",\n    \"confidence\": \"HIGH\",\n    \"secondary_differential\": \"Northern Corn Leaf Blight (early stage)\",\n    \"confidence_secondary\": \"LOW\"\n  },\n  \"severity\": \"MODERATE\",\n  \"spread_risk\": \"HIGH\",\n  \"spread_risk_reason\": \"78% humidity and 24C temp are ideal powdery mildew sporulation conditions. No rain forecast means spores won't wash off naturally.\",\n  \"economic_threshold_breached\": true,\n  \"days_to_act\": 2,\n  \"treatment\": {\n    \"immediate\": \"Apply sulfur-based fungicide (organic) or tebuconazole (conventional) within 48 hours\",\n    \"organic_option\": \"Potassium bicarbonate 0.5% spray, 5-day intervals x3\",\n    \"conventional_option\": \"Tebuconazole 25WG at 200g/ha. Do NOT apply within 30 days of harvest.\",\n    \"application_timing\": \"Early morning or evening — avoid midday heat application\",\n    \"resistance_note\": \"Rotate fungicide classes after 2 applications to prevent resistance buildup\"\n  },\n  \"monitoring\": \"Re-inspect in 5 days. If spread exceeds 25% of field, escalate to full-field treatment.\",\n  \"prevention_next_season\": \"Choose powdery mildew resistant varieties. Increase row spacing for airflow.\",\n  \"alert_agronomist\": true\n}",
+        "hasOutputParser": false
+      },
+      "id": "4b64839a-9c8c-43e4-9b50-6fa671c931a3",
+      "name": "Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Crop Health",
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "id": "0088df7f-d91c-4b62-bd75-15ae2b5c4116",
+      "name": "LogToSheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        -80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#alerts",
+        "text": "=Crop Disease & Pest Alert Error: {{$json.error?.message ?? 'Unknown error'}}"
+      },
+      "id": "03e64c1f-d082-41d3-99c8-f898431a7afd",
+      "name": "SlackAlert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        80
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "VectorInsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorQuery": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "VectorTool",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorTool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_embedding",
+            "index": 0
+          },
+          {
+            "node": "VectorQuery",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent": {
+      "main": [
+        [
+          {
+            "node": "LogToSheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SlackAlert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

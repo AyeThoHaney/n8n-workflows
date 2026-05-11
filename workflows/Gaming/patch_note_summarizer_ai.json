@@ -1,0 +1,321 @@
+{
+  "name": "Game Patch Note Summarizer",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Game Patch Note Summarizer\n**Trigger:** POST /webhook/patch-note-summarizer with `{ \"game_name\": \"...\", \"version\": \"2.4.1\", \"patch_notes_raw\": \"full raw patch notes text\", \"audience\": \"competitive|casual|streamer\" }`\n\n**What it does:**\n1. Searches Pinecone for past patches to understand meta evolution context\n2. AI generates audience-specific summaries: competitive players want numbers, casuals want plain English, streamers want highlight moments\n3. Flags sleeper buffs/nerfs that look minor but have outsized meta impact\n4. Logs to Google Sheets patch history\n\n**Setup:** Anthropic, OpenAI Embeddings, Pinecone, Google Sheets, Slack credentials.",
+        "height": 540,
+        "width": 1160
+      },
+      "id": "f92f4b1b-4436-47d1-8315-f6cfe3e47d87",
+      "name": "Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "patch-note-summarizer"
+      },
+      "id": "68972fc2-fa98-48fc-b36c-160a485c712c",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 500,
+        "chunkOverlap": 50
+      },
+      "id": "e34d5ab6-b773-429a-81e8-78f033705641",
+      "name": "Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b776db6a-320b-4aac-906d-45cc6a8ee750",
+      "name": "Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        100,
+        220
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAIAPI",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "indexName": "game-patches"
+      },
+      "id": "a179a537-fe70-4d47-b697-cf0cf3dae555",
+      "name": "VectorInsert",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        220
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "indexName": "game-patches"
+      },
+      "id": "bba3a8e5-5dbd-4de6-87f4-b09b7676cf1d",
+      "name": "VectorQuery",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        -60
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "KnowledgeBase",
+        "description": "Search the Game Patch Note Summarizer knowledge base for relevant historical context and patterns"
+      },
+      "id": "a27b9f9e-0056-48aa-aa7c-7db1237a7522",
+      "name": "VectorTool",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        500,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.session_id ?? $workflow.id }}"
+      },
+      "id": "652ef295-f753-4122-b373-ab4a54a7d869",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        500,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f52e1e6a-4b40-482d-b7fc-08a5faa3f2d8",
+      "name": "LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [
+        500,
+        220
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "ANTHROPICAPI",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify($json) }}",
+        "systemMessage": "You are a veteran game analyst and esports commentator who specializes in translating dense patch notes into clear, audience-appropriate summaries. You understand game balance theory, meta shifts, and what changes actually matter in practice vs. on paper.\n\nYou will receive raw patch notes and an audience type. Your knowledge base has historical patch data for meta context.\n\nALWAYS search the knowledge base first to understand:\n- The current meta before this patch\n- Whether similar changes were made before and what impact they had\n- Which characters/items/mechanics are currently over/underperforming\n\nFOR \"competitive\" audience:\n- Lead with tier list impact (S/A/B/C/D tier shifts)\n- Include exact numbers for every change\n- Flag sleeper buffs (changes that look small but scale with competitive play)\n- Note combo changes and synergy impacts\n\nFOR \"casual\" audience:\n- Plain English only, no jargon\n- Focus on what feels different, not math\n- Highlight fun new interactions\n- Keep it under 200 words\n\nFOR \"streamer\" audience:\n- Lead with the most dramatic/meme-worthy changes\n- Highlight anything that creates highlight-reel moments\n- Note what will create viewer engagement (comebacks, upsets, surprises)\n- Include clip-worthy moments\n\nOUTPUT structured JSON:\n{\n  \"game\": \"SuperBrawl\",\n  \"version\": \"2.4.1\",\n  \"tldr\": \"Tank meta is over. Assassins are back.\",\n  \"audience_summary\": \"Full plain-English or competitive summary here...\",\n  \"biggest_winners\": [{\"name\": \"Shadow Rogue\", \"impact\": \"S-tier now. 15% damage buff on stealth attacks makes one-shots reliable at 3 items.\"}],\n  \"biggest_losers\": [{\"name\": \"Iron Colossus\", \"impact\": \"Shield duration nerf effectively removes him from competitive. Dropped to C-tier.\"}],\n  \"sleeper_changes\": [\"Mana regen item buff: +2 mana/sec looks tiny but enables 3-spell combos that were previously impossible\"],\n  \"meta_shift_summary\": \"From sustain/tank meta to burst/mobility meta. Expect assassin pick rates to double within a week.\",\n  \"streamer_highlight\": \"Shadow Rogue can now one-shot full HP enemies at 3 items. First clip goes viral guaranteed.\"\n}",
+        "hasOutputParser": false
+      },
+      "id": "6e0f2acf-f913-4a6c-a212-c22347e41618",
+      "name": "Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Patch History",
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "id": "a2ed3fbb-5c0c-4580-8586-f24b5ca6b1b3",
+      "name": "LogToSheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        -80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#alerts",
+        "text": "=Game Patch Note Summarizer Error: {{$json.error?.message ?? 'Unknown error'}}"
+      },
+      "id": "b5f2c8fd-e8d2-4507-ad1a-dfde2525a1e5",
+      "name": "SlackAlert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        80
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "VectorInsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorQuery": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "VectorTool",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorTool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_embedding",
+            "index": 0
+          },
+          {
+            "node": "VectorQuery",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent": {
+      "main": [
+        [
+          {
+            "node": "LogToSheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SlackAlert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

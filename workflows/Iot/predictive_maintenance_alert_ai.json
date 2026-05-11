@@ -1,0 +1,321 @@
+{
+  "name": "IoT Predictive Maintenance Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## IoT Predictive Maintenance Alert\n**Trigger:** POST /webhook/predictive-maintenance with `{ \"device_id\": \"...\", \"device_type\": \"...\", \"sensor_readings\": { \"temperature\": 82, \"vibration\": 0.45, \"rpm\": 3200, \"pressure\": 14.2 }, \"runtime_hours\": 4200, \"last_maintenance_date\": \"2024-11-01\" }`\n\n**What it does:**\n1. Searches historical sensor data in Pinecone for failure patterns matching current readings\n2. AI predicts failure probability, affected component, and days until critical threshold\n3. Recommends specific maintenance action with urgency level\n4. Logs to Google Sheets maintenance tracker + Slack alert if urgent\n\n**Setup:** Anthropic, OpenAI Embeddings, Pinecone, Google Sheets, Slack credentials.",
+        "height": 540,
+        "width": 1160
+      },
+      "id": "9dd650f4-9625-4d35-892b-848082b8a5bf",
+      "name": "Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "predictive-maintenance"
+      },
+      "id": "0dac1193-51e1-49de-bfef-d3c035610552",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 500,
+        "chunkOverlap": 50
+      },
+      "id": "e87832f5-d08f-472f-88e2-934302f5e7c6",
+      "name": "Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "8f23360d-dca3-4a91-8614-b83a6489b6d8",
+      "name": "Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        100,
+        220
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAIAPI",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "indexName": "sensor-history"
+      },
+      "id": "b90a7cab-4e39-4866-b2b6-bcd607f50e9f",
+      "name": "VectorInsert",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        220
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "indexName": "sensor-history"
+      },
+      "id": "a71e67ae-b2a3-4796-90ef-8c26bd3c272a",
+      "name": "VectorQuery",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        -60
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "KnowledgeBase",
+        "description": "Search the IoT Predictive Maintenance Alert knowledge base for relevant historical context and patterns"
+      },
+      "id": "8bf86442-f785-4bb9-9ea4-b0cd5cb1a46a",
+      "name": "VectorTool",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        500,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.session_id ?? $workflow.id }}"
+      },
+      "id": "3ee8520d-500a-4d75-929d-194f13c1750b",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        500,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "e62f5808-52e7-464e-9d65-247d7b7ddbc6",
+      "name": "LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [
+        500,
+        220
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "ANTHROPICAPI",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify($json) }}",
+        "systemMessage": "You are a predictive maintenance AI for industrial IoT systems. You analyze real-time sensor data to predict equipment failures before they occur, using historical failure patterns as context.\n\nYou will receive current sensor readings and device metadata. Your knowledge base contains historical sensor data from past failure events.\n\nANALYZE the following dimensions:\n- Temperature: normal operating range varies by device type; flag if > 15% above baseline\n- Vibration: increasing vibration often precedes bearing failure\n- RPM deviation: significant deviation from rated RPM indicates motor or load issues\n- Pressure anomalies: could indicate blockage, seal failure, or pump degradation\n- Runtime hours: cross-reference with typical MTBF (Mean Time Between Failures) for device type\n- Time since last maintenance: flag if overdue per manufacturer schedule\n\nFAILURE PATTERN MATCHING: Search the knowledge base for similar sensor signature combinations that preceded past failures.\n\nOUTPUT structured JSON exactly:\n{\n  \"device_id\": \"PUMP-042\",\n  \"failure_probability_percent\": 73,\n  \"urgency\": \"HIGH\",\n  \"days_until_critical\": 4,\n  \"predicted_failure_mode\": \"Bearing wear leading to shaft seizure\",\n  \"primary_indicator\": \"Vibration at 0.45g is 89% above baseline for this pump model\",\n  \"supporting_indicators\": [\"Temperature elevated 12C above normal\", \"RPM fluctuation +/- 180\"],\n  \"similar_past_failures\": \"Pump PUMP-031 showed identical vibration pattern 6 days before catastrophic bearing failure on 2024-03-14\",\n  \"recommended_action\": \"Schedule immediate bearing inspection. Order replacement bearings SKF 6205-2RS1 before inspection.\",\n  \"estimated_downtime_if_unaddressed\": \"8-16 hours unplanned downtime + $12,000 repair vs $400 preventive bearing replacement\",\n  \"next_maintenance_window\": \"This weekend during scheduled shutdown\",\n  \"alert_maintenance_team\": true\n}",
+        "hasOutputParser": false
+      },
+      "id": "1f84b034-85d6-4eda-add7-c16be5dd1144",
+      "name": "Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Maintenance Log",
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "id": "4485d176-0025-4a6d-82ee-0d951b8e4a6e",
+      "name": "LogToSheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        -80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#alerts",
+        "text": "=IoT Predictive Maintenance Alert Error: {{$json.error?.message ?? 'Unknown error'}}"
+      },
+      "id": "68f14ab2-2dc4-49e8-a36e-5fd41c48d51c",
+      "name": "SlackAlert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        80
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "VectorInsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorQuery": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "VectorTool",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorTool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_embedding",
+            "index": 0
+          },
+          {
+            "node": "VectorQuery",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent": {
+      "main": [
+        [
+          {
+            "node": "LogToSheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SlackAlert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

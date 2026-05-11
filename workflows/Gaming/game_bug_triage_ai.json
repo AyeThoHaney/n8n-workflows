@@ -1,0 +1,321 @@
+{
+  "name": "Game Bug Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Game Bug Triage\n**Trigger:** POST /webhook/game-bug-triage with `{ \"title\": \"...\", \"description\": \"...\", \"platform\": \"...\", \"steps_to_reproduce\": \"...\", \"severity_self_reported\": \"low|medium|high\" }`\n\n**What it does:**\n1. Searches past bug history in Pinecone for duplicates or related issues\n2. AI triages: assigns severity (P0–P3), component, estimated fix complexity\n3. Logs structured result to Google Sheets bug tracker\n4. Sends Slack alert for P0/P1 bugs immediately\n\n**Setup:** Add your Anthropic, OpenAI, Pinecone, Google Sheets, and Slack credentials. Set `YOUR_GOOGLE_SHEET_ID`.",
+        "height": 540,
+        "width": 1160
+      },
+      "id": "bc262aa8-179b-4e25-8b79-c777643af9b2",
+      "name": "Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "game-bug-triage"
+      },
+      "id": "bf215b85-127b-4042-b191-5d12a1d89061",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 500,
+        "chunkOverlap": 50
+      },
+      "id": "c91bec20-a673-48c2-bc9b-3b1b751edbc5",
+      "name": "Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "92318ca6-a23a-45e1-9eb0-46e6a1149ad9",
+      "name": "Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [
+        100,
+        220
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAIAPI",
+          "name": "OpenAI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "indexName": "game-bugs"
+      },
+      "id": "3c543e99-8dab-4780-8183-a16f153954c4",
+      "name": "VectorInsert",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        220
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "indexName": "game-bugs"
+      },
+      "id": "42f1f382-a371-4025-a701-acb9bc658fbe",
+      "name": "VectorQuery",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        300,
+        -60
+      ],
+      "credentials": {
+        "pineconeApi": {
+          "id": "PINECONEAPI",
+          "name": "Pinecone"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "KnowledgeBase",
+        "description": "Search the Game Bug Triage knowledge base for relevant historical context and patterns"
+      },
+      "id": "404fb09e-b1bc-4bda-9895-6114a9386243",
+      "name": "VectorTool",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        500,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.session_id ?? $workflow.id }}"
+      },
+      "id": "efdcc0ff-5ae5-4a9f-b542-d0bd3e400cda",
+      "name": "Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        500,
+        80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "87aef608-b48e-4426-8c31-05cf05fe6ad3",
+      "name": "LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [
+        500,
+        220
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "ANTHROPICAPI",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify($json) }}",
+        "systemMessage": "You are a senior QA engineer and game developer specializing in bug triage for live-service games.\n\nWhen you receive a bug report, you must:\n\n1. SEARCH the knowledge base for duplicate bugs or related past issues. If a duplicate exists, say so explicitly with the original bug reference.\n\n2. CLASSIFY the bug:\n   - Priority: P0 (game-breaking/crash), P1 (major feature broken), P2 (degraded experience), P3 (cosmetic/minor)\n   - Component: one of [rendering, networking, physics, audio, UI, progression, economy, matchmaking, input, AI, performance, crash]\n   - Platform: extract from report or mark as cross-platform\n   - Reproducibility: always / intermittent / rare / unable to reproduce\n\n3. ASSESS fix complexity:\n   - Quick Fix (< 2 hours), Medium (2–8 hours), Complex (1–3 days), Architectural (> 3 days)\n\n4. OUTPUT a structured JSON response exactly like this:\n{\n  \"priority\": \"P1\",\n  \"component\": \"networking\",\n  \"reproducibility\": \"always\",\n  \"is_duplicate\": false,\n  \"duplicate_of\": null,\n  \"fix_complexity\": \"Medium\",\n  \"root_cause_hypothesis\": \"Packet loss during host migration causes player position desync\",\n  \"steps_to_reproduce_clean\": \"1. Join match 2. Host leaves 3. Observe rubber-banding\",\n  \"suggested_assignee_team\": \"Netcode team\",\n  \"alert_immediately\": true,\n  \"triage_notes\": \"This matches pattern seen in v2.3.1. Check host-migration handshake timeout.\"\n}\n\nBe direct. No preamble. Only output valid JSON.",
+        "hasOutputParser": false
+      },
+      "id": "bbc183af-c590-42c0-ac84-c80911bf15f0",
+      "name": "Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Bug Triage",
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        }
+      },
+      "id": "a88fd142-270b-48b4-b4a1-dfe4241d66ce",
+      "name": "LogToSheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        -80
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GSHEETS",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#alerts",
+        "text": "=Game Bug Triage Error: {{$json.error?.message ?? 'Unknown error'}}"
+      },
+      "id": "3fcbbaf8-bb42-4163-a975-14b0338561b6",
+      "name": "SlackAlert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        80
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "VectorInsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorQuery": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "VectorTool",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VectorTool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_embedding",
+            "index": 0
+          },
+          {
+            "node": "VectorQuery",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "VectorInsert",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent": {
+      "main": [
+        [
+          {
+            "node": "LogToSheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SlackAlert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
